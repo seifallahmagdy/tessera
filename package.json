@@ -1,0 +1,29 @@
+{
+  "name": "tessera",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "attendee",
+    "organizer"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,attendee,organizer -c blue,magenta,cyan \"npm run dev -w server\" \"npm run dev -w attendee\" \"npm run dev -w organizer\"",
+    "build": "npm run build -w attendee && npm run build -w organizer",
+    "start": "npm start -w server",
+    "seed:dev": "npm run seed:dev -w server",
+    "migrate:uploads": "npm run migrate:uploads -w server --",
+    "test": "npm test -w server",
+    "test:live-ai": "npm run test:live-ai -w server",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^10.0.6",
+    "eslint": "^10.13.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.13.0"
+  }
+}

@@ -1,0 +1,164 @@
+/* Tessera brand intro, shared by both apps. Everything is scoped to .brand-intro; sizes and
+   colours arrive as CSS variables from BrandIntro.jsx so the layout matches the glass renderer. */
+
+.brand-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  /* Flat on purpose: the glass box paints this same colour, so a gradient would show its edges. */
+  background: var(--intro-bg);
+  transition:
+    opacity var(--intro-exit) cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s linear var(--intro-exit);
+}
+.brand-intro[data-skipped] {
+  --intro-exit: 320ms;
+}
+.brand-intro[data-stage='leaving'] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.brand-intro__stage {
+  position: relative;
+  width: min(100vw, var(--intro-box-w));
+  height: var(--intro-box-h);
+  transform: translateY(var(--intro-shift));
+  transition: transform var(--intro-exit) cubic-bezier(0.4, 0, 0.2, 1);
+}
+.brand-intro[data-stage='leaving'] .brand-intro__stage {
+  transform: translateY(calc(var(--intro-shift) - 8px)) scale(0.985);
+}
+
+.brand-intro__glass {
+  position: absolute;
+  inset: 0;
+}
+
+/* Used when the glass can't run (no WebGL 2, an error, or a slow start). */
+.brand-intro__fallback {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--intro-logo-w);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.92);
+  animation: brand-intro-fallback 700ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+@keyframes brand-intro-fallback {
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.brand-intro__wordmark {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + var(--intro-logo-half) + var(--intro-gap));
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--intro-wordmark);
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--intro-ink);
+  /* Letter-spacing adds a trailing gap after the last letter; matching left padding keeps the word centred. */
+  letter-spacing: 0.52em;
+  padding-left: 0.52em;
+  opacity: 0;
+  filter: blur(6px);
+  transform: translate(-50%, 10px);
+  transition:
+    opacity 700ms ease-out,
+    filter 700ms ease-out,
+    transform 800ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    letter-spacing 1000ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    padding-left 1000ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.brand-intro[data-wordmark] .brand-intro__wordmark {
+  opacity: 1;
+  filter: blur(0);
+  transform: translate(-50%, 0);
+  letter-spacing: 0.34em;
+  padding-left: 0.34em;
+}
+
+/* Small label under the wordmark (the organizer app's "Organizer"). */
+.brand-intro__caption {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + var(--intro-logo-half) + var(--intro-gap) + var(--intro-wordmark) + var(--intro-caption-gap));
+  margin: 0;
+  font: 600 var(--intro-caption) / 1 var(--font-sans);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--intro-caption-color);
+  letter-spacing: 0.32em;
+  padding-left: 0.32em;
+  opacity: 0;
+  transform: translate(-50%, 6px);
+  transition:
+    opacity 600ms ease-out 220ms,
+    transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 220ms;
+}
+.brand-intro[data-wordmark] .brand-intro__caption {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.brand-intro__skip {
+  position: absolute;
+  left: 50%;
+  bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
+  min-height: 40px;
+  padding: 0 18px;
+  /* Tinted from the wordmark colour, so it suits the dark and the light intro alike. */
+  border: 1px solid color-mix(in srgb, var(--intro-ink) 14%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--intro-ink) 4%, transparent);
+  color: color-mix(in srgb, var(--intro-ink) 72%, transparent);
+  font: 500 13px/1 var(--font-sans);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateX(-50%);
+  animation: brand-intro-skip 400ms ease 500ms forwards;
+  transition:
+    color 150ms,
+    background-color 150ms,
+    border-color 150ms;
+}
+.brand-intro__skip:hover {
+  color: var(--intro-ink);
+  background: color-mix(in srgb, var(--intro-ink) 8%, transparent);
+  border-color: color-mix(in srgb, var(--intro-ink) 22%, transparent);
+}
+.brand-intro__skip:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--intro-focus);
+  outline-offset: 3px;
+}
+@keyframes brand-intro-skip {
+  to {
+    opacity: 1;
+  }
+}
+
+/* The intro doesn't start under reduced motion; this guards against it being forced on. */
+@media (prefers-reduced-motion: reduce) {
+  .brand-intro,
+  .brand-intro * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .brand-intro__skip,
+  .brand-intro__fallback {
+    opacity: 1;
+  }
+}

@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import "../../shared/src/theme.css";
+@source "../../shared/src";
+
+/* Attendee identity: deep navy night, violet primary, cyan accent. */
+:root {
+  color-scheme: dark;
+  --t-bg: #070b16;
+  --t-surface: #0d1325;
+  --t-raised: #151d33;
+  --t-line: #222c45;
+  --t-ink: #eef1f8;
+  --t-muted: #9aa4bd;
+  --t-primary: #6c5ce7;
+  --t-primary-hover: #7a6bf0;
+  --t-primary-ink: #b4a9ff;
+  --t-on-primary: #ffffff;
+  --t-accent: #4fd8e8;
+  --t-success: #4ade80;
+  --t-success-soft: rgb(74 222 128 / 0.13);
+  --t-warning: #fbbf24;
+  --t-warning-soft: rgb(251 191 36 / 0.13);
+  --t-danger: #f87171;
+  --t-danger-soft: rgb(248 113 113 / 0.13);
+  --t-focus: #8fe3ee;
+  --t-shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 12px 32px -16px rgb(0 0 0 / 0.7);
+  --t-shadow-pop: 0 24px 64px -12px rgb(0 0 0 / 0.75);
+}
+
+body {
+  background:
+    radial-gradient(900px 500px at 85% -10%, rgb(108 92 231 / 0.16), transparent 60%),
+    radial-gradient(700px 400px at -10% 10%, rgb(79 216 232 / 0.07), transparent 60%),
+    var(--t-bg);
+  background-attachment: fixed;
+  min-height: 100dvh;
+}
+
+/* Printing a ticket: white page, just the pass, QR at a fixed physical size. */
+@media print {
+  @page { margin: 12mm; }
+  body { background: #fff !important; color: #000 !important; }
+  .no-print { display: none !important; }
+  .print-pass { box-shadow: none !important; border: 1px solid #ccc !important; background: #fff !important; color: #000 !important; max-width: 120mm !important; margin: 0 auto !important; }
+  .print-pass * { color: #000 !important; }
+  .print-qr { width: 60mm !important; }
+}

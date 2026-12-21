@@ -1,0 +1,11 @@
+{
+  "name": "Tessera — Events & Tickets",
+  "short_name": "Tessera",
+  "description": "Discover events in Cairo and keep your tickets one tap away.",
+  "start_url": "/tickets",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#070b16",
+  "theme_color": "#070b16",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.ticket-secret
+*.db
+*.db-shm
+*.db-wal
+server/data/
+*.log
+graphify-out/

@@ -1,0 +1,47 @@
+# Render Blueprint for the Tessera API (Express 5 in the server/ workspace), on the free plan.
+# The attendee and organizer apps are separate Cloudflare Pages sites: see docs/DEPLOYMENT.md.
+# No secret values live in this file. Render asks for every `sync: false` value once, when the
+# Blueprint is first created; after that they are edited on the service's Environment page.
+services:
+  - type: web
+    name: tessera-api
+    runtime: node
+    plan: free
+    # Nearest Render region to the Atlas cluster (Google Cloud, Western Europe). Can't be changed later.
+    region: frankfurt
+    # The repository root is the npm workspace root. Only the API's runtime dependencies are installed;
+    # the Vite front-ends are neither built nor run here. Node.js version: .node-version.
+    buildCommand: npm ci --workspace server --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # The deployed API uses the development database, and only through the restricted Atlas user.
+      - key: MONGODB_DB
+        value: tickets-system-dev
+      - key: MONGODB_EXPECTED_USER
+        value: tessera-dev-app-2026
+      - key: MONGODB_EXPECTED_HOST
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      # Must be the existing secret (server/data/.ticket-secret), or every issued QR code stops working.
+      - key: TICKET_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      # Exact origins of the two Cloudflare Pages sites, comma-separated.
+      - key: CORS_ORIGINS
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_BUCKET
+        value: tessera-uploads
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
