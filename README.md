@@ -60,7 +60,7 @@ npm run build
 npm start
 ```
 
-Keep `NODE_ENV=development`. This is not a deployment: it runs only on this computer. To put Tessera online on free hosting (Render for the API, Cloudflare Pages for both apps, Cloudflare R2 for images), follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Keep `NODE_ENV=development`. This is not a deployment: it runs only on this computer. To put Tessera online on free hosting (Render for the API, Cloudflare Pages for both apps, ImageKit for images), follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 The API then also serves the attendee app at `http://<host>:4000/` and the organizer app at `http://<host>:4000/organizer/`. Phones on the same network can open `http://<your-laptop-IP>:4000/` to view tickets. **Camera scanning needs HTTPS** (or `localhost`): browsers refuse camera access on plain-HTTP network addresses. Manual reference entry works everywhere.
 

@@ -128,7 +128,7 @@ It's an **npm workspaces** project: one `npm install` at the top installs everyt
                                                 /organizer/*  → organizer/dist (built app)
                                                 /*            → attendee/dist  (built app)
 ```
-`npm run build` turns each app into plain HTML/JS/CSS files in a `dist/` folder, and `server/src/app.js` serves them. One process, one port. That is the local demo. The online deployment, prepared but not yet live, splits it up instead: the API on Render, each app as its own Cloudflare Pages site, images in Cloudflare R2, still on the development database through a restricted Atlas user ([DEPLOYMENT.md](DEPLOYMENT.md)).
+`npm run build` turns each app into plain HTML/JS/CSS files in a `dist/` folder, and `server/src/app.js` serves them. One process, one port. That is the local demo. The online deployment, prepared but not yet live, splits it up instead: the API on Render, each app as its own Cloudflare Pages site, images in ImageKit, still on the development database through a restricted Atlas user ([DEPLOYMENT.md](DEPLOYMENT.md)).
 
 ### 3.4 Technologies, and why
 
@@ -214,7 +214,7 @@ The collections, their validation rules and their indexes are defined in `server
   3. `authenticate`, which sets `req.user` or `null` on every request.
   4. The routers: `/api/auth`, `/api/organizer`, then the public/attendee ones.
   5. A JSON 404 for unknown `/api` paths.
-  6. Static files: `/uploads` (from disk, or from Cloudflare R2 in production, see `storage.js`), then the built apps when present.
+  6. Static files: `/uploads` (from disk; in production, a redirect to the image's ImageKit address, see `storage.js`), then the built apps when present.
 
   In production (`NODE_ENV=production`) the app also answers CORS for the two Pages sites in `CORS_ORIGINS`, and `config.js` checks the deployment settings before startup.
   7. The **error handler**. Known errors (`HttpError`) become their status plus message, malformed requests become a plain 4xx, and anything unexpected is logged and becomes a 500 with a polite message. Internal details are never sent to the browser.

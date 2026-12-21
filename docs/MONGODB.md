@@ -80,6 +80,7 @@ More details:
 | `reviews` | rating or comment | `kind: "rating"` documents have `userId`, `eventId`, `stars` (1–5), `createdAt`, `updatedAt`. `kind: "comment"` documents have a numeric `_id`, `eventId`, `userId`, `body` (1–1000 characters), `createdAt`. Every query names its kind. |
 | `flags` | report | `reporterId`, `targetId`, `eventId`, `reason`, `details`, `createdAt` (reports in both directions) |
 | `ai_summaries` | event | `_id` = event id, `commentCount`, `lastCommentId`, `fingerprint`, `summary`, `model`, `createdAt`. A stored summary is used only while `fingerprint` (a SHA-256 of the ids and text of the newest 200 comments) still matches |
+| `images` | uploaded image in ImageKit | `_id` = the file name the upload route chose (`<24 hex>.png`), `fileId` (ImageKit's id), `url` (the address events store), `createdAt`. Written by the deployed API and `npm run migrate:uploads`; empty in local development |
 | `counters` | id sequence | `_id` = collection name, `seq` |
 
 How documents link and are stored:

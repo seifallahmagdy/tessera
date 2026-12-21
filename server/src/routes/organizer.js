@@ -242,8 +242,8 @@ export default function organizerRoutes(db, { storage }) {
     const ext = sniffImage(buf);
     if (!ext) fail(400, "That file isn't a valid PNG, JPEG or WebP image", { field: 'imageUrl' });
     const name = `${randomBytes(12).toString('hex')}.${ext}`;
-    await storage.save(name, buf); // disk in development, Cloudflare R2 in production
-    res.status(201).json({ url: `/uploads/${name}` });
+    const url = await storage.save(name, buf); // /uploads/<name> on disk in development, an ImageKit address in production
+    res.status(201).json({ url });
   });
 
   return r;

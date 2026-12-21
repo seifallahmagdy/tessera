@@ -37,11 +37,8 @@ services:
       # Exact origins of the two Cloudflare Pages sites, comma-separated.
       - key: CORS_ORIGINS
         sync: false
-      - key: R2_ACCOUNT_ID
+      # Uploaded event images go to ImageKit. The private key is used only by this API, never by the front-ends.
+      - key: IMAGEKIT_PRIVATE_KEY
         sync: false
-      - key: R2_BUCKET
-        value: tessera-uploads
-      - key: R2_ACCESS_KEY_ID
-        sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
+      - key: IMAGEKIT_URL_ENDPOINT
+        value: https://ik.imagekit.io/08zmmvv0z

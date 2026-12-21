@@ -310,13 +310,16 @@ erDiagram
 
 ### `flags` and `ai_summaries` (Person 6)
 
-<!-- excerpt: server/src/schema.js 75-78 -->
-[`server/src/schema.js`](../../../server/src/schema.js#L75-L78), lines 75–78
+<!-- excerpt: server/src/schema.js 75-81 -->
+[`server/src/schema.js`](../../../server/src/schema.js#L75-L81), lines 75–81
 
 ```js
   flags: doc({ reporterId: int, targetId: int, eventId: int, reason: str, details: nullable(str), createdAt: date }, { expr: { $ne: ['$reporterId', '$targetId'] } }),
   // Summaries also store `fingerprint` (a hash of the comments they cover). It is left out of the validator,
   // which allows extra fields, so databases created earlier need no change.
+  // Event images stored in ImageKit (deployed API and migrate-uploads.js): _id is the file name the upload
+  // route chose, fileId is ImageKit's id for the file, url is the address events store.
+  images: doc({ _id: str, fileId: str, url: str, createdAt: date }),
   ai_summaries: doc({ _id: int, commentCount: int, lastCommentId: int, summary: { bsonType: 'object' }, model: str, createdAt: date }),
 ```
 

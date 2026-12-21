@@ -30,15 +30,16 @@ export function corsOrigins(env = process.env) {
   return production ? listed : [...new Set([...listed, ...DEV_ORIGINS])];
 }
 
-// Cloudflare R2 bucket for uploaded images (S3-compatible API): all four settings, or none.
-const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'];
-
-export function r2Config(env = process.env) {
-  const missing = R2_KEYS.filter((key) => !env[key]?.trim());
-  if (missing.length === R2_KEYS.length) return null;
-  if (missing.length) throw new Error(`R2 is only partly configured: also set ${missing.join(', ')}`);
-  const [accountId, bucket, accessKeyId, secretAccessKey] = R2_KEYS.map((key) => env[key].trim());
-  return { accountId, bucket, accessKeyId, secretAccessKey };
+// ImageKit, where the deployed API keeps uploaded images: both settings, or none. The private key stays on
+// the server; it must never go into a VITE_ variable, which would put it in the front-end code.
+export function imagekitConfig(env = process.env) {
+  const privateKey = env.IMAGEKIT_PRIVATE_KEY?.trim();
+  const urlEndpoint = env.IMAGEKIT_URL_ENDPOINT?.trim().replace(/\/+$/, '');
+  if (!privateKey && !urlEndpoint) return null;
+  if (!privateKey || !urlEndpoint) throw new Error('ImageKit is only partly configured: set both IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT');
+  if (!privateKey.startsWith('private_')) throw new Error('IMAGEKIT_PRIVATE_KEY must be the ImageKit private key (it starts with "private_")');
+  if (!/^https:\/\/[^\s/]+\/\S*$/.test(`${urlEndpoint}/`)) throw new Error('IMAGEKIT_URL_ENDPOINT must be an https address such as https://ik.imagekit.io/your_imagekit_id');
+  return { privateKey, urlEndpoint };
 }
 
 // What the deployed API can't run without, checked at startup so a mistake fails the deploy, not a request.
@@ -46,6 +47,6 @@ export function checkProductionConfig(env = process.env) {
   // Every QR credential depends on this secret; a new one would invalidate every ticket already issued.
   if (!env.TICKET_SECRET?.trim()) throw new Error('TICKET_SECRET must be set when NODE_ENV=production (see server/.env.example)');
   if (!corsOrigins(env).length) throw new Error('CORS_ORIGINS must list the attendee and organizer site origins when NODE_ENV=production');
-  // The host's disk is wiped on every restart, so images must go to R2.
-  if (!r2Config(env)) throw new Error(`${R2_KEYS.join(', ')} must be set when NODE_ENV=production: uploaded images are kept in Cloudflare R2`);
+  // The host's disk is wiped on every restart, so images must go to ImageKit.
+  if (!imagekitConfig(env)) throw new Error('IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT must be set when NODE_ENV=production: uploaded images are kept in ImageKit');
 }

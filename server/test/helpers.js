@@ -30,13 +30,14 @@ async function release() {
 }
 
 // A real HTTP server on a random port, backed by a fresh database per call. Other options go to createApp.
-export async function startServer({ summarize = null, ...appOptions } = {}) {
+// storage may also be a function of the database (ImageKit storage keeps its records there).
+export async function startServer({ summarize = null, storage, ...appOptions } = {}) {
   open += 1;
   const target = await testTarget();
   const db = await connectDb(target);
   await ensureSchema(db);
   const dir = mkdtempSync(join(tmpdir(), 'tessera-test-'));
-  const app = createApp({ db, summarize, uploadDir: join(dir, 'uploads'), ...appOptions });
+  const app = createApp({ db, summarize, uploadDir: join(dir, 'uploads'), storage: typeof storage === 'function' ? storage(db) : storage, ...appOptions });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });

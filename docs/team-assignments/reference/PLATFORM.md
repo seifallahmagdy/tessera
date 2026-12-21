@@ -62,8 +62,8 @@ if (existsSync(file)) process.loadEnvFile(file);
 
 ### `server/src/config.js`
 
-<!-- excerpt: server/src/config.js 1-51 -->
-[`server/src/config.js`](../../../server/src/config.js#L1-L51), lines 1–51
+<!-- excerpt: server/src/config.js 1-52 -->
+[`server/src/config.js`](../../../server/src/config.js#L1-L52), lines 1–52
 
 ```js
 import { fileURLToPath } from 'node:url';
@@ -98,15 +98,16 @@ export function corsOrigins(env = process.env) {
   return production ? listed : [...new Set([...listed, ...DEV_ORIGINS])];
 }
 
-// Cloudflare R2 bucket for uploaded images (S3-compatible API): all four settings, or none.
-const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'];
-
-export function r2Config(env = process.env) {
-  const missing = R2_KEYS.filter((key) => !env[key]?.trim());
-  if (missing.length === R2_KEYS.length) return null;
-  if (missing.length) throw new Error(`R2 is only partly configured: also set ${missing.join(', ')}`);
-  const [accountId, bucket, accessKeyId, secretAccessKey] = R2_KEYS.map((key) => env[key].trim());
-  return { accountId, bucket, accessKeyId, secretAccessKey };
+// ImageKit, where the deployed API keeps uploaded images: both settings, or none. The private key stays on
+// the server; it must never go into a VITE_ variable, which would put it in the front-end code.
+export function imagekitConfig(env = process.env) {
+  const privateKey = env.IMAGEKIT_PRIVATE_KEY?.trim();
+  const urlEndpoint = env.IMAGEKIT_URL_ENDPOINT?.trim().replace(/\/+$/, '');
+  if (!privateKey && !urlEndpoint) return null;
+  if (!privateKey || !urlEndpoint) throw new Error('ImageKit is only partly configured: set both IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT');
+  if (!privateKey.startsWith('private_')) throw new Error('IMAGEKIT_PRIVATE_KEY must be the ImageKit private key (it starts with "private_")');
+  if (!/^https:\/\/[^\s/]+\/\S*$/.test(`${urlEndpoint}/`)) throw new Error('IMAGEKIT_URL_ENDPOINT must be an https address such as https://ik.imagekit.io/your_imagekit_id');
+  return { privateKey, urlEndpoint };
 }
 
 // What the deployed API can't run without, checked at startup so a mistake fails the deploy, not a request.
@@ -114,8 +115,8 @@ export function checkProductionConfig(env = process.env) {
   // Every QR credential depends on this secret; a new one would invalidate every ticket already issued.
   if (!env.TICKET_SECRET?.trim()) throw new Error('TICKET_SECRET must be set when NODE_ENV=production (see server/.env.example)');
   if (!corsOrigins(env).length) throw new Error('CORS_ORIGINS must list the attendee and organizer site origins when NODE_ENV=production');
-  // The host's disk is wiped on every restart, so images must go to R2.
-  if (!r2Config(env)) throw new Error(`${R2_KEYS.join(', ')} must be set when NODE_ENV=production: uploaded images are kept in Cloudflare R2`);
+  // The host's disk is wiped on every restart, so images must go to ImageKit.
+  if (!imagekitConfig(env)) throw new Error('IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT must be set when NODE_ENV=production: uploaded images are kept in ImageKit');
 }
 ```
 
@@ -132,14 +133,14 @@ import './env.js';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
-import { checkProductionConfig, corsOrigins, IS_PRODUCTION, PORT, r2Config, UPLOAD_DIR } from './config.js';
+import { checkProductionConfig, corsOrigins, imagekitConfig, IS_PRODUCTION, PORT, UPLOAD_DIR } from './config.js';
 import { closeDb, connectDb, resolveDbTarget } from './db.js';
 import { ensureSchema } from './schema.js';
 import { createSummarizer, SUMMARY_MODEL } from './services/summary.js';
 import { checkTicketSecret } from './services/tickets.js';
-import { diskStorage, r2Storage } from './storage.js';
+import { diskStorage, imagekitStorage } from './storage.js';
 
-// Fail at startup, not at the first booking or upload: TICKET_SECRET, CORS_ORIGINS and R2 (config.js).
+// Fail at startup, not at the first booking or upload: TICKET_SECRET, CORS_ORIGINS and ImageKit (config.js).
 if (IS_PRODUCTION) checkProductionConfig();
 
 // Throws before connecting unless MONGODB_DB=tickets-system-dev and NODE_ENV is development, or
@@ -158,14 +159,14 @@ const organizer = fileURLToPath(new URL('../../organizer/dist', import.meta.url)
 const built = existsSync(attendee) && existsSync(organizer);
 
 const summarize = createSummarizer();
-const r2 = IS_PRODUCTION ? r2Config() : null; // development keeps images on disk even if R2 is set for the migration script
-const storage = r2 ? r2Storage(r2) : diskStorage(UPLOAD_DIR);
+const imagekit = IS_PRODUCTION ? imagekitConfig() : null; // development keeps images on disk even if ImageKit is set for the migration script
+const storage = imagekit ? imagekitStorage(imagekit, db) : diskStorage(UPLOAD_DIR);
 const app = createApp({ db, summarize, storage, corsOrigins: corsOrigins(), staticDirs: built ? { attendee, organizer } : null });
 
 const server = app.listen(PORT, () => {
   console.log(`Tessera API on http://localhost:${PORT}  (MongoDB database: ${target.dbName})`);
   console.log(summarize ? `AI summaries: enabled (${SUMMARY_MODEL})` : 'AI summaries: not configured (set GEMINI_API_KEY to enable)');
-  console.log(r2 ? `Uploaded images: Cloudflare R2 bucket "${r2.bucket}"` : `Uploaded images: ${UPLOAD_DIR}`);
+  console.log(imagekit ? `Uploaded images: ImageKit (${imagekit.urlEndpoint})` : `Uploaded images: ${UPLOAD_DIR}`);
   if (tickets) console.log(`Ticket secret: verified against ${tickets.checked} existing tickets`);
   if (built) console.log(`Attendee app: http://localhost:${PORT}/   Organizer app: http://localhost:${PORT}/organizer/`);
 });
@@ -189,7 +190,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 The startup order matters:
 1. `import './env.js'` runs first, so every module sees the environment.
-2. With `NODE_ENV=production`, `checkProductionConfig()` first requires `TICKET_SECRET`, `CORS_ORIGINS` and the R2 settings. `resolveDbTarget()` then refuses to continue unless `MONGODB_DB=tickets-system-dev` and `NODE_ENV=development`, or `production` with the restricted Atlas user on the expected cluster.
+2. With `NODE_ENV=production`, `checkProductionConfig()` first requires `TICKET_SECRET`, `CORS_ORIGINS` and the ImageKit settings. `resolveDbTarget()` then refuses to continue unless `MONGODB_DB=tickets-system-dev` and `NODE_ENV=development`, or `production` with the restricted Atlas user on the expected cluster.
 3. `connectDb()` opens the **single** `MongoClient` and pings MongoDB.
 4. `ensureSchema()` creates missing collections and indexes.
 5. `createApp()` builds Express.
@@ -358,8 +359,8 @@ The API uses positive integer ids, as the SQLite version did. `nextId` atomicall
 
 ## 4. Collections, validators and indexes: `server/src/schema.js`
 
-<!-- excerpt: server/src/schema.js 1-79 -->
-[`server/src/schema.js`](../../../server/src/schema.js#L1-L79), lines 1–79
+<!-- excerpt: server/src/schema.js 1-82 -->
+[`server/src/schema.js`](../../../server/src/schema.js#L1-L82), lines 1–82
 
 ```js
 // Collections, validation rules and indexes. Replaces schema.sql from the SQLite version.
@@ -439,6 +440,9 @@ export const VALIDATORS = {
   flags: doc({ reporterId: int, targetId: int, eventId: int, reason: str, details: nullable(str), createdAt: date }, { expr: { $ne: ['$reporterId', '$targetId'] } }),
   // Summaries also store `fingerprint` (a hash of the comments they cover). It is left out of the validator,
   // which allows extra fields, so databases created earlier need no change.
+  // Event images stored in ImageKit (deployed API and migrate-uploads.js): _id is the file name the upload
+  // route chose, fileId is ImageKit's id for the file, url is the address events store.
+  images: doc({ _id: str, fileId: str, url: str, createdAt: date }),
   ai_summaries: doc({ _id: int, commentCount: int, lastCommentId: int, summary: { bsonType: 'object' }, model: str, createdAt: date }),
 };
 ```
@@ -447,8 +451,8 @@ export const VALIDATORS = {
 - **`int`** accepts BSON `int` or `long`. The Node driver stores whole JavaScript numbers as `int`.
 - **`reviews`** uses `oneOf`, so a document must be exactly one valid kind: a rating or a comment.
 
-<!-- excerpt: server/src/schema.js 81-130 -->
-[`server/src/schema.js`](../../../server/src/schema.js#L81-L130), lines 81–130
+<!-- excerpt: server/src/schema.js 84-133 -->
+[`server/src/schema.js`](../../../server/src/schema.js#L84-L133), lines 84–133
 
 ```js
 export const INDEXES = {
@@ -1066,8 +1070,8 @@ export default function App() {
 
 ## 8. Test infrastructure: `server/test/helpers.js`
 
-<!-- excerpt: server/test/helpers.js 1-37 -->
-[`server/test/helpers.js`](../../../server/test/helpers.js#L1-L37), lines 1–37
+<!-- excerpt: server/test/helpers.js 1-38 -->
+[`server/test/helpers.js`](../../../server/test/helpers.js#L1-L38), lines 1–38
 
 ```js
 import assert from 'node:assert/strict';
@@ -1102,15 +1106,16 @@ async function release() {
 }
 
 // A real HTTP server on a random port, backed by a fresh database per call. Other options go to createApp.
-export async function startServer({ summarize = null, ...appOptions } = {}) {
+// storage may also be a function of the database (ImageKit storage keeps its records there).
+export async function startServer({ summarize = null, storage, ...appOptions } = {}) {
   open += 1;
   const target = await testTarget();
   const db = await connectDb(target);
   await ensureSchema(db);
 ```
 
-<!-- excerpt: server/test/helpers.js 89-122 -->
-[`server/test/helpers.js`](../../../server/test/helpers.js#L89-L122), lines 89–122
+<!-- excerpt: server/test/helpers.js 90-123 -->
+[`server/test/helpers.js`](../../../server/test/helpers.js#L90-L123), lines 90–123
 
 ```js
   const book = (attendee, event, lines, headers) =>

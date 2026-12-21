@@ -1161,8 +1161,8 @@ Wired up in [`server/src/index.js`](../../server/src/index.js) lines 22–27 (le
 
 **Validators and indexes** (lead's `schema.js`):
 
-<!-- excerpt: server/src/schema.js 63-78 -->
-[`server/src/schema.js`](../../server/src/schema.js#L63-L78), lines 63–78
+<!-- excerpt: server/src/schema.js 63-81 -->
+[`server/src/schema.js`](../../server/src/schema.js#L63-L81), lines 63–81
 
 ```js
   // Ratings and comments in one collection; `kind` says which, and each kind has its own required fields.
@@ -1180,11 +1180,14 @@ Wired up in [`server/src/index.js`](../../server/src/index.js) lines 22–27 (le
   flags: doc({ reporterId: int, targetId: int, eventId: int, reason: str, details: nullable(str), createdAt: date }, { expr: { $ne: ['$reporterId', '$targetId'] } }),
   // Summaries also store `fingerprint` (a hash of the comments they cover). It is left out of the validator,
   // which allows extra fields, so databases created earlier need no change.
+  // Event images stored in ImageKit (deployed API and migrate-uploads.js): _id is the file name the upload
+  // route chose, fileId is ImageKit's id for the file, url is the address events store.
+  images: doc({ _id: str, fileId: str, url: str, createdAt: date }),
   ai_summaries: doc({ _id: int, commentCount: int, lastCommentId: int, summary: { bsonType: 'object' }, model: str, createdAt: date }),
 ```
 
-<!-- excerpt: server/src/schema.js 107-115 -->
-[`server/src/schema.js`](../../server/src/schema.js#L107-L115), lines 107–115
+<!-- excerpt: server/src/schema.js 110-118 -->
+[`server/src/schema.js`](../../server/src/schema.js#L110-L118), lines 110–118
 
 ```js
   reviews: [

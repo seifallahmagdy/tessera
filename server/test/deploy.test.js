@@ -1,44 +1,48 @@
-// The deployed configuration: CORS for the Cloudflare Pages sites, the health check, images in R2
-// (with a fake R2, so nothing leaves this computer), the production settings checks and the image migration.
+// The deployed configuration: CORS for the Cloudflare Pages sites, the health check, images in ImageKit
+// (with a fake ImageKit API, so nothing leaves this computer), the production settings checks and the
+// image migration.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { checkProductionConfig, corsOrigins, r2Config } from '../src/config.js';
+import { checkProductionConfig, corsOrigins, imagekitConfig } from '../src/config.js';
 import { migrateUploads } from '../src/migrate-uploads.js';
 import { checkTicketSecret } from '../src/services/tickets.js';
-import { r2Storage } from '../src/storage.js';
+import { imagekitStorage } from '../src/storage.js';
 import { startServer } from './helpers.js';
 
 const ATTENDEE = 'https://tessera-attendee.pages.dev';
 const ORGANIZER = 'https://tessera-organizer.pages.dev';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
-const R2 = { accountId: 'acct0123', bucket: 'tessera-uploads-test', accessKeyId: 'TESTKEYID', secretAccessKey: 'test-only-r2-secret' };
+const IK = { privateKey: 'private_test-only-key', urlEndpoint: 'https://ik.imagekit.io/testid' };
+const dataUrl = (buf, type = 'png') => `data:image/${type};base64,${buf.toString('base64')}`;
 
-// Stands in for R2's S3 API: keeps objects in memory and records every signed request.
-function fakeR2({ status } = {}) {
-  const objects = new Map();
+// Stands in for ImageKit's upload API: records every request and answers the way ImageKit does.
+function fakeImageKit({ status } = {}) {
   const requests = [];
-  async function fetchFn(req) {
-    requests.push({ method: req.method, url: req.url, headers: Object.fromEntries(req.headers) });
-    if (status) return new Response(null, { status });
-    const key = new URL(req.url).pathname;
-    if (req.method === 'PUT') {
-      objects.set(key, Buffer.from(await req.arrayBuffer()));
-      return new Response(null, { status: 200 });
-    }
-    if (!objects.has(key)) return new Response(null, { status: 404 });
-    return new Response(req.method === 'HEAD' ? null : objects.get(key), { status: 200 });
+  const files = new Map();
+  async function fetch(url, init) {
+    const req = new Request(url, { ...init, duplex: 'half' });
+    const form = await req.formData();
+    const fields = Object.fromEntries([...form].filter(([, v]) => typeof v === 'string'));
+    requests.push({ url: req.url, method: req.method, authorization: req.headers.get('authorization'), fields });
+    if (status) return Response.json({ message: 'Your account cannot be authenticated.' }, { status });
+    const filePath = `${fields.folder}/${fields.fileName}`;
+    files.set(filePath, Buffer.from(await form.get('file').arrayBuffer()));
+    // ImageKit's own url uses the account's default endpoint; the API builds addresses from IMAGEKIT_URL_ENDPOINT.
+    return Response.json({ fileId: `fileid${files.size}`, name: fields.fileName, filePath, url: `https://ik.imagekit.io/default${filePath}`, fileType: 'image' });
   }
-  return { objects, requests, fetchFn };
+  return { requests, files, fetch };
 }
+const ikStorage = (fake) => (db) => imagekitStorage(IK, db, { fetch: fake.fetch, maxRetries: 0 });
 
 let s;
-let r2;
+let ik;
 before(async () => {
-  r2 = fakeR2();
-  s = await startServer({ storage: r2Storage(R2, r2.fetchFn), corsOrigins: [ATTENDEE, ORGANIZER] });
+  ik = fakeImageKit();
+  s = await startServer({ storage: ikStorage(ik), corsOrigins: [ATTENDEE, ORGANIZER] });
 });
 after(() => s.close());
 
@@ -81,85 +85,127 @@ test('CORS: only the two front-end sites may call the API, with the Authorizatio
   assert.equal(anonymous.headers.get('access-control-allow-origin'), ATTENDEE); // so the site can read the error
 });
 
-test('images go to R2 through signed requests and are served back at /uploads/<name>', async () => {
+test('images go to ImageKit from the server, and events keep and return the ImageKit address', async () => {
   const org = await s.signup('organizer');
-  const up = await s.api('POST', '/organizer/uploads', { token: org.token, body: { dataUrl: `data:image/png;base64,${PNG.toString('base64')}` } });
+  const up = await s.api('POST', '/organizer/uploads', { token: org.token, body: { dataUrl: dataUrl(PNG) } });
   assert.equal(up.status, 201);
-  const name = up.body.url.match(/^\/uploads\/([a-f0-9]+\.png)$/)?.[1];
+  const name = up.body.url.match(/^https:\/\/ik\.imagekit\.io\/testid\/tessera\/events\/([a-f0-9]{24}\.png)$/)?.[1];
   assert.ok(name, up.body.url);
+  assert.deepEqual(Object.keys(up.body), ['url']);
 
-  const put = r2.requests.find((r) => r.method === 'PUT');
-  assert.equal(put.url, `https://${R2.accountId}.r2.cloudflarestorage.com/${R2.bucket}/${name}`);
-  assert.match(put.headers.authorization, /^AWS4-HMAC-SHA256 Credential=TESTKEYID\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=.*, Signature=[a-f0-9]{64}$/);
-  assert.equal(put.headers['content-type'], 'image/png');
-  assert.ok(!JSON.stringify(r2.requests).includes(R2.secretAccessKey), 'the secret key itself is never sent');
-  assert.deepEqual(r2.objects.get(`/${R2.bucket}/${name}`), PNG);
+  // One server-side upload, signed with the private key, to the events folder under the route's own name.
+  assert.equal(ik.requests.length, 1);
+  const [req] = ik.requests;
+  assert.equal(req.url, 'https://upload.imagekit.io/api/v1/files/upload');
+  assert.equal(req.method, 'POST');
+  assert.ok(Buffer.from(req.authorization.replace(/^Basic /, ''), 'base64').toString().startsWith(`${IK.privateKey}:`));
+  assert.equal(req.fields.fileName, name);
+  assert.equal(req.fields.folder, '/tessera/events');
+  assert.equal(req.fields.useUniqueFileName, 'false');
+  assert.equal(req.fields.publicKey, undefined); // server-side uploads need only the private key
+  assert.deepEqual(ik.files.get(`/tessera/events/${name}`), PNG);
   assert.equal(existsSync(s.uploadDir), false, 'nothing is written to the local disk');
+  assert.ok(!JSON.stringify(up.body).includes(IK.privateKey));
 
-  // Served after a restart too: the API reads it from the bucket, not from memory or disk.
-  const fresh = await startServer({ storage: r2Storage(R2, r2.fetchFn) });
+  // The file id and address are kept under the file's name.
+  const record = await s.db.collection('images').findOne({ _id: name });
+  assert.equal(record.fileId, 'fileid1');
+  assert.equal(record.url, up.body.url);
+
+  // An event saved with the address returns it to both apps unchanged.
+  const event = await s.createEvent(org, { imageUrl: up.body.url });
+  assert.equal((await s.api('GET', `/events/${event.id}`)).body.event.imageUrl, up.body.url);
+  assert.equal((await s.api('GET', `/organizer/events/${event.id}`, { token: org.token })).body.event.imageUrl, up.body.url);
+  const listed = (await s.api('GET', '/events')).body.events.find((e) => e.id === event.id);
+  assert.equal(listed.imageUrl, up.body.url);
+
+  // An address saved before the move (/uploads/<name>) leads to the same image, after a restart too.
+  const fresh = await startServer({ storage: (db) => imagekitStorage(IK, db, { fetch: ik.fetch, maxRetries: 0 }) });
   try {
-    const img = await fetch(`${fresh.origin}/uploads/${name}`);
-    assert.equal(img.status, 200);
-    assert.equal(img.headers.get('content-type'), 'image/png');
-    assert.match(img.headers.get('cache-control'), /immutable/);
-    assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
+    await fresh.db.collection('images').insertOne(record);
+    const old = await fetch(`${fresh.origin}/uploads/${name}`, { redirect: 'manual' });
+    assert.equal(old.status, 301);
+    assert.equal(old.headers.get('location'), up.body.url);
   } finally {
     await fresh.close();
   }
-
-  // Unknown or malformed names are answered locally, never forwarded to the bucket.
-  const before = r2.requests.length;
-  assert.equal((await fetch(`${s.origin}/uploads/${'0'.repeat(24)}.png`)).status, 404);
-  assert.equal(r2.requests.length, before + 1);
-  for (const path of ['/uploads/..%2f.env', '/uploads/%2e%2e%2f.ticket-secret', '/uploads/nested/x.png', '/uploads/x.svg']) {
-    assert.equal((await fetch(s.origin + path)).status, 404, path);
+  for (const path of [`/uploads/${'0'.repeat(24)}.png`, '/uploads/..%2f.env', '/uploads/%2e%2e%2f.ticket-secret', '/uploads/nested/x.png', '/uploads/x.svg']) {
+    assert.equal((await fetch(s.origin + path, { redirect: 'manual' })).status, 404, path);
   }
-  assert.equal(r2.requests.length, before + 1);
-
-  // The existing upload checks still run first.
-  const fake = Buffer.from('not an image').toString('base64');
-  assert.equal((await s.api('POST', '/organizer/uploads', { token: org.token, body: { dataUrl: `data:image/png;base64,${fake}` } })).status, 400);
+  assert.equal(ik.requests.length, 1, 'serving never calls ImageKit');
 });
 
-test('an R2 failure is a clear 500 and leaks nothing', async () => {
-  const broken = fakeR2({ status: 403 });
-  const t = await startServer({ storage: r2Storage(R2, broken.fetchFn) });
+test('ImageKit uploads keep every upload check: invalid files never leave the server', async () => {
+  const org = await s.signup('organizer');
+  const attendee = await s.signup('attendee');
+  const before = ik.requests.length;
+  const tries = [
+    [org, dataUrl(Buffer.from('not an image')), 400], // bytes are not an image
+    [org, dataUrl(PNG, 'gif'), 400], // type not allowed
+    [org, 'https://example.com/x.png', 400], // not a data URL
+    [org, dataUrl(Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)])), 413], // over 3 MB
+    [attendee, dataUrl(PNG), 403], // attendees can't upload
+  ];
+  for (const [user, body, status] of tries) {
+    assert.equal((await s.api('POST', '/organizer/uploads', { token: user.token, body: { dataUrl: body } })).status, status, `${status} ${body.slice(0, 30)}`);
+  }
+  assert.equal((await s.api('POST', '/organizer/uploads', { body: { dataUrl: dataUrl(PNG) } })).status, 401);
+  assert.equal(ik.requests.length, before);
+});
+
+test('an ImageKit failure is a clear 500, keeps no record and leaks no key', async () => {
+  const broken = fakeImageKit({ status: 401 });
+  const t = await startServer({ storage: ikStorage(broken) });
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.map((a) => (a instanceof Error ? `${a.message}\n${a.stack}` : JSON.stringify(a))).join(' '));
   try {
     const org = await t.signup('organizer');
-    const up = await t.api('POST', '/organizer/uploads', { token: org.token, body: { dataUrl: `data:image/png;base64,${PNG.toString('base64')}` } });
+    const up = await t.api('POST', '/organizer/uploads', { token: org.token, body: { dataUrl: dataUrl(PNG) } });
     assert.equal(up.status, 500);
     assert.deepEqual(up.body, { error: 'Something went wrong on our side. Please try again.' });
+    assert.equal(broken.requests.length, 1);
+    assert.equal(await t.db.collection('images').countDocuments(), 0);
+    assert.match(logged.join('\n'), /Uploading [a-f0-9]{24}\.png to ImageKit failed \(HTTP 401\)/);
+    assert.ok(!logged.join('\n').includes(IK.privateKey), 'the key is not logged');
   } finally {
+    console.error = original;
     await t.close();
   }
 });
 
-test('production refuses to start without its ticket secret, site origins and R2 settings', () => {
+test('production refuses to start without its ticket secret, site origins and ImageKit settings', () => {
   const env = {
     NODE_ENV: 'production',
     TICKET_SECRET: 'test-only-secret',
     CORS_ORIGINS: `${ATTENDEE}, ${ORGANIZER}`,
-    R2_ACCOUNT_ID: R2.accountId,
-    R2_BUCKET: R2.bucket,
-    R2_ACCESS_KEY_ID: R2.accessKeyId,
-    R2_SECRET_ACCESS_KEY: R2.secretAccessKey,
+    IMAGEKIT_PRIVATE_KEY: IK.privateKey,
+    IMAGEKIT_URL_ENDPOINT: `${IK.urlEndpoint}/`,
   };
   assert.doesNotThrow(() => checkProductionConfig(env));
   assert.deepEqual(corsOrigins(env), [ATTENDEE, ORGANIZER]); // no localhost in production
-  assert.deepEqual(r2Config(env), R2);
+  assert.deepEqual(imagekitConfig(env), IK); // trailing slash dropped
   assert.throws(() => checkProductionConfig({ ...env, TICKET_SECRET: '' }), /TICKET_SECRET must be set/);
   assert.throws(() => checkProductionConfig({ ...env, CORS_ORIGINS: '' }), /CORS_ORIGINS must list/);
-  assert.throws(() => checkProductionConfig({ ...env, R2_BUCKET: undefined }), (err) => /R2 is only partly configured: also set R2_BUCKET$/.test(err.message) && !err.message.includes(R2.secretAccessKey));
-  const noR2 = { ...env, R2_ACCOUNT_ID: '', R2_BUCKET: '', R2_ACCESS_KEY_ID: '', R2_SECRET_ACCESS_KEY: '' };
-  assert.throws(() => checkProductionConfig(noR2), /must be set when NODE_ENV=production: uploaded images are kept in Cloudflare R2/);
+  const noKey = (err) => !err.message.includes(IK.privateKey) && !err.message.includes('public_test');
+  assert.throws(() => checkProductionConfig({ ...env, IMAGEKIT_URL_ENDPOINT: '' }), (err) => /only partly configured/.test(err.message) && noKey(err));
+  assert.throws(() => checkProductionConfig({ ...env, IMAGEKIT_PRIVATE_KEY: 'public_test-only-key' }), (err) => /must be the ImageKit private key/.test(err.message) && noKey(err));
+  assert.throws(() => checkProductionConfig({ ...env, IMAGEKIT_URL_ENDPOINT: 'http://ik.imagekit.io/testid' }), /must be an https address/);
+  assert.throws(() => checkProductionConfig({ ...env, IMAGEKIT_PRIVATE_KEY: '', IMAGEKIT_URL_ENDPOINT: '' }), /must be set when NODE_ENV=production: uploaded images are kept in ImageKit/);
 
   for (const bad of ['*', 'https://*.pages.dev', `${ATTENDEE}/`, `${ATTENDEE}/login`, 'tessera-attendee.pages.dev', 'http://tessera-attendee.pages.dev']) {
     assert.throws(() => corsOrigins({ ...env, CORS_ORIGINS: bad }), /must be an exact https origin/, bad);
   }
-  // Development keeps the Vite dev servers and needs nothing else.
+  // Development keeps the Vite dev servers and images on disk, and needs nothing else.
   assert.deepEqual(corsOrigins({ NODE_ENV: 'development' }), ['http://localhost:5173', 'http://localhost:5174']);
-  assert.equal(r2Config({}), null);
+  assert.equal(imagekitConfig({}), null);
+});
+
+test('the ImageKit private key setting is server-only: no front-end code reads it', () => {
+  const files = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? files(join(dir, n)) : [join(dir, n)]));
+  const front = ['attendee/src', 'organizer/src', 'shared/src'].flatMap((d) => files(join(import.meta.dirname, '..', '..', d)));
+  front.push(...['attendee', 'organizer'].map((d) => join(import.meta.dirname, '..', '..', d, 'vite.config.js')));
+  for (const file of front) assert.ok(!/IMAGEKIT|private_|imagekit\/nodejs/.test(readFileSync(file, 'utf8')), file);
 });
 
 test('the startup ticket-secret check passes for issued tickets and catches a different secret', async () => {
@@ -179,22 +225,63 @@ test('the startup ticket-secret check passes for issued tickets and catches a di
   }
 });
 
-test('the image migration is a dry run unless asked, skips copies already made and never touches the originals', async () => {
+test('the image migration is a dry run unless asked, then moves used images and updates only their events', async () => {
+  const t = await startServer();
   const dir = mkdtempSync(join(tmpdir(), 'tessera-migrate-'));
-  const files = { 'aaaa1111.png': PNG, 'bbbb2222.png': Buffer.from('text pretending to be a png'), 'notes.txt': Buffer.from('hello') };
+  const files = { 'aaaa1111.png': PNG, 'bbbb2222.png': Buffer.from('text pretending to be a png'), 'cccc3333.png': PNG, 'notes.txt': Buffer.from('hello') };
   for (const [name, buf] of Object.entries(files)) writeFileSync(join(dir, name), buf);
-  const fake = fakeR2();
-  const storage = r2Storage(R2, fake.fetchFn);
+  const fake = fakeImageKit();
+  const storage = imagekitStorage(IK, t.db, { fetch: fake.fetch, maxRetries: 0 });
   const quiet = () => {};
+  try {
+    const org = await t.signup('organizer');
+    const a1 = await t.createEvent(org, { imageUrl: '/uploads/aaaa1111.png' });
+    const a2 = await t.createEvent(org, { imageUrl: '/uploads/aaaa1111.png' }); // two events, one image
+    const b = await t.createEvent(org, { imageUrl: '/uploads/bbbb2222.png' }); // file isn't a real image
+    const gone = await t.createEvent(org, { imageUrl: '/uploads/dddd4444.png' }); // file not on disk
+    const web = await t.createEvent(org, { imageUrl: 'https://example.com/poster.jpg' });
+    const imageOf = async (e) => (await t.db.collection('events').findOne({ _id: e.id })).imageUrl;
+    const snapshot = async () => Promise.all([a1, a2, b, gone, web].map(imageOf));
+    const original = await snapshot();
 
-  const dry = await migrateUploads({ dir, storage, apply: false, log: quiet });
-  assert.deepEqual(dry, { copied: [], toCopy: ['aaaa1111.png'], alreadyThere: [], invalid: ['bbbb2222.png', 'notes.txt'] });
-  assert.equal(fake.requests.filter((r) => r.method === 'PUT').length, 0);
-  assert.deepEqual((await migrateUploads({ dir, storage: null, apply: false, log: quiet })).toCopy, ['aaaa1111.png']); // no R2 settings yet
+    const dry = await migrateUploads({ dir, db: t.db, storage: null, apply: false, log: quiet });
+    assert.deepEqual(dry, {
+      uploaded: [], toUpload: ['aaaa1111.png'], alreadyThere: [], unused: ['cccc3333.png', 'notes.txt'],
+      invalid: ['bbbb2222.png'], missing: ['dddd4444.png'], eventsUpdated: 0, eventsToUpdate: 2,
+    });
+    assert.deepEqual(await snapshot(), original, 'a dry run changes no event');
+    assert.equal(await t.db.collection('images').countDocuments(), 0);
+    assert.equal(fake.requests.length, 0);
 
-  assert.deepEqual((await migrateUploads({ dir, storage, apply: true, log: quiet })).copied, ['aaaa1111.png']);
-  assert.deepEqual(fake.objects.get(`/${R2.bucket}/aaaa1111.png`), PNG);
-  assert.deepEqual((await migrateUploads({ dir, storage, apply: true, log: quiet })).alreadyThere, ['aaaa1111.png']);
-  assert.equal(fake.requests.filter((r) => r.method === 'PUT').length, 1);
-  for (const [name, buf] of Object.entries(files)) assert.deepEqual(readFileSync(join(dir, name)), buf, name);
+    const run = await migrateUploads({ dir, db: t.db, storage, apply: true, log: quiet });
+    assert.deepEqual([run.uploaded, run.eventsUpdated], [['aaaa1111.png'], 2]);
+    const url = `${IK.urlEndpoint}/tessera/events/aaaa1111.png`;
+    assert.deepEqual(await snapshot(), [url, url, original[2], original[3], original[4]]);
+    assert.deepEqual(fake.files.get('/tessera/events/aaaa1111.png'), PNG);
+    assert.equal((await t.db.collection('images').findOne({ _id: 'aaaa1111.png' })).url, url);
+
+    // A rerun uploads nothing again; an event still on the old address (an interrupted run) is fixed without a new upload.
+    await t.db.collection('events').updateOne({ _id: a2.id }, { $set: { imageUrl: '/uploads/aaaa1111.png' } });
+    const rerun = await migrateUploads({ dir, db: t.db, storage, apply: true, log: quiet });
+    assert.deepEqual([rerun.uploaded, rerun.alreadyThere, rerun.eventsUpdated], [[], ['aaaa1111.png'], 1]);
+    assert.equal(fake.requests.length, 1);
+    assert.equal(await imageOf(a2), url);
+    for (const [name, buf] of Object.entries(files)) assert.deepEqual(readFileSync(join(dir, name)), buf, name);
+  } finally {
+    await t.close();
+  }
+});
+
+test('the migration command only ever opens tickets-system-dev', () => {
+  const run = (env) => spawnSync(process.execPath, ['src/migrate-uploads.js'], {
+    cwd: join(import.meta.dirname, '..'),
+    env: { ...process.env, NODE_ENV: 'development', MONGODB_URI: 'mongodb://127.0.0.1:1/', ...env },
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+  for (const dbName of ['tickets-system', 'tickets-system-prod', 'admin']) {
+    const r = run({ MONGODB_DB: dbName });
+    assert.notEqual(r.status, 0, dbName);
+    assert.match(r.stderr, /Refusing to start/, dbName);
+  }
 });

@@ -99,8 +99,8 @@ sequenceDiagram
   I->>C: post('/organizer/uploads', {dataUrl})
   C->>R: POST /api/organizer/uploads
   R->>R: regex data URL → base64 decode → size ≤3 MB → sniffImage(magic bytes)
-  R->>R: storage.save(<24 hex>.<ext>): disk locally, Cloudflare R2 when deployed
-  R-->>I: 201 {url:"/uploads/….png"} → preview
+  R->>R: storage.save(<24 hex>.<ext>): disk locally, ImageKit when deployed
+  R-->>I: 201 {url:"/uploads/….png" or ImageKit address} → preview
   O->>F: fill fields, ticket types, press "Publish event"
   F->>F: validate(form) + future date check
   F->>C: post('/organizer/events', body with priceCents)
@@ -832,8 +832,8 @@ export default function organizerRoutes(db, { storage }) {
     const ext = sniffImage(buf);
     if (!ext) fail(400, "That file isn't a valid PNG, JPEG or WebP image", { field: 'imageUrl' });
     const name = `${randomBytes(12).toString('hex')}.${ext}`;
-    await storage.save(name, buf); // disk in development, Cloudflare R2 in production
-    res.status(201).json({ url: `/uploads/${name}` });
+    const url = await storage.save(name, buf); // /uploads/<name> on disk in development, an ImageKit address in production
+    res.status(201).json({ url });
   });
 ```
 
@@ -844,7 +844,7 @@ export default function organizerRoutes(db, { storage }) {
 | `GET /api/organizer/events/:id` | 125–146 | `idParam` | `ownedEvent` + `ticket_types.find` + ticket aggregation (`issued`, `checkedIn` per type) | `{ event + ticketTypes }` |
 | `PUT /api/organizer/events/:id` | 148–152 | `idParam` + `parseEventInput` | `updateEvent` | `{ event }` |
 | `POST /api/organizer/events/:id/cancel` | 154–159 | `idParam`, `text(reason 5–500)` | `cancelEvent` | `{ bookingsCancelled, ticketsCancelled, event }` |
-| `POST /api/organizer/uploads` | 237–247 | data-URL regex, size ≤ 3 MB, `sniffImage` | `storage.save(<24 hex>.<ext>)`: `server/data/uploads/`, or R2 when deployed | 201 `{ url }` |
+| `POST /api/organizer/uploads` | 237–247 | data-URL regex, size ≤ 3 MB, `sniffImage` | `storage.save(<24 hex>.<ext>)`: `server/data/uploads/`, or ImageKit when deployed | 201 `{ url }` |
 
 ### `server/src/services/events.js`
 
@@ -1111,7 +1111,7 @@ The **organizer event row** (`orgEvent`) returned by these endpoints:
 ### `POST /api/organizer/uploads`
 - **Body:** `{ "dataUrl": "data:image/png;base64,iVBORw0…" }`.
 - **Success:** `201 { "url": "/uploads/<24 hex>.png" }`.
-- **Side effect:** a file in `server/data/uploads/` on the API's computer. It isn't in Git and isn't in MongoDB; only the URL is saved, in `events.imageUrl`. The file is served by the lead's `app.js` at `/uploads/…`. On the deployed API it goes to the private Cloudflare R2 bucket instead and is served at the same address ([DEPLOYMENT.md](../DEPLOYMENT.md)).
+- **Side effect:** a file in `server/data/uploads/` on the API's computer. It isn't in Git and isn't in MongoDB; only the URL is saved, in `events.imageUrl`. The file is served by the lead's `app.js` at `/uploads/…`. On the deployed API it goes to ImageKit instead: the route returns the ImageKit address (`https://ik.imagekit.io/…`), the event stores that, and the `images` collection keeps ImageKit's file id ([DEPLOYMENT.md](../DEPLOYMENT.md)).
 
 | Error | When |
 |---|---|

@@ -2,14 +2,14 @@ import './env.js';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
-import { checkProductionConfig, corsOrigins, IS_PRODUCTION, PORT, r2Config, UPLOAD_DIR } from './config.js';
+import { checkProductionConfig, corsOrigins, imagekitConfig, IS_PRODUCTION, PORT, UPLOAD_DIR } from './config.js';
 import { closeDb, connectDb, resolveDbTarget } from './db.js';
 import { ensureSchema } from './schema.js';
 import { createSummarizer, SUMMARY_MODEL } from './services/summary.js';
 import { checkTicketSecret } from './services/tickets.js';
-import { diskStorage, r2Storage } from './storage.js';
+import { diskStorage, imagekitStorage } from './storage.js';
 
-// Fail at startup, not at the first booking or upload: TICKET_SECRET, CORS_ORIGINS and R2 (config.js).
+// Fail at startup, not at the first booking or upload: TICKET_SECRET, CORS_ORIGINS and ImageKit (config.js).
 if (IS_PRODUCTION) checkProductionConfig();
 
 // Throws before connecting unless MONGODB_DB=tickets-system-dev and NODE_ENV is development, or
@@ -28,14 +28,14 @@ const organizer = fileURLToPath(new URL('../../organizer/dist', import.meta.url)
 const built = existsSync(attendee) && existsSync(organizer);
 
 const summarize = createSummarizer();
-const r2 = IS_PRODUCTION ? r2Config() : null; // development keeps images on disk even if R2 is set for the migration script
-const storage = r2 ? r2Storage(r2) : diskStorage(UPLOAD_DIR);
+const imagekit = IS_PRODUCTION ? imagekitConfig() : null; // development keeps images on disk even if ImageKit is set for the migration script
+const storage = imagekit ? imagekitStorage(imagekit, db) : diskStorage(UPLOAD_DIR);
 const app = createApp({ db, summarize, storage, corsOrigins: corsOrigins(), staticDirs: built ? { attendee, organizer } : null });
 
 const server = app.listen(PORT, () => {
   console.log(`Tessera API on http://localhost:${PORT}  (MongoDB database: ${target.dbName})`);
   console.log(summarize ? `AI summaries: enabled (${SUMMARY_MODEL})` : 'AI summaries: not configured (set GEMINI_API_KEY to enable)');
-  console.log(r2 ? `Uploaded images: Cloudflare R2 bucket "${r2.bucket}"` : `Uploaded images: ${UPLOAD_DIR}`);
+  console.log(imagekit ? `Uploaded images: ImageKit (${imagekit.urlEndpoint})` : `Uploaded images: ${UPLOAD_DIR}`);
   if (tickets) console.log(`Ticket secret: verified against ${tickets.checked} existing tickets`);
   if (built) console.log(`Attendee app: http://localhost:${PORT}/   Organizer app: http://localhost:${PORT}/organizer/`);
 });

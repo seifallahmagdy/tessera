@@ -137,7 +137,7 @@ Provider: **Google Gemini**, through Google's official SDK `@google/genai` (it w
 
 ## 8. Deployment status
 
-**Not deployed yet; prepared for free hosting.** `npm run build` then `npm start` serves both apps and the API from one process on this computer, which is enough for a local demo. [DEPLOYMENT.md](DEPLOYMENT.md) puts the API on Render, the two apps on Cloudflare Pages and uploaded images in Cloudflare R2, still on `tickets-system-dev` through the restricted user `tessera-dev-app-2026`; with `NODE_ENV=production` the server also checks that user, the cluster, `TICKET_SECRET`, `CORS_ORIGINS` and R2 before it starts.
+**Not deployed yet; prepared for free hosting.** `npm run build` then `npm start` serves both apps and the API from one process on this computer, which is enough for a local demo. [DEPLOYMENT.md](DEPLOYMENT.md) puts the API on Render, the two apps on Cloudflare Pages and uploaded images in ImageKit, still on `tickets-system-dev` through the restricted user `tessera-dev-app-2026`; with `NODE_ENV=production` the server also checks that user, the cluster, `TICKET_SECRET`, `CORS_ORIGINS` and the ImageKit settings before it starts.
 
 Moving to a real production database later would still need these decisions:
 
